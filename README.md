@@ -45,3 +45,7 @@ For interface work: `npm run dev`, then open http://localhost:5178 (data is kept
 - `test/report.mjs`: prints what the engine finds in the PDFs in `test/papers` (git-ignored).
 - `test/app.mjs <strata.exe>`: drives the real app from start to finish, including real downloads. It uses the map of the app it is given, so point it at a build with its own identifier.
 - `bootybay`: the card for bootybay.quest.
+
+## Licence
+
+Apache 2.0, see [LICENSE](LICENSE). Third-party parts keep their own licences, and so does each book.

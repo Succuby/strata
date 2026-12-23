@@ -1,6 +1,7 @@
 {
   "name": "strata",
   "private": true,
+  "license": "Apache-2.0",
   "version": "0.2.0",
   "description": "Offline 3D mind map that takes PDFs apart into ideas and finds the connections between them",
   "type": "module",
