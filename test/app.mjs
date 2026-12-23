@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { writeFile, readFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 const exe = process.argv[2], PORT = 9333, wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function start() {
   const p = spawn(exe, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` } });
@@ -24,7 +25,7 @@ async function start() {
 const click = (t) => `[...document.querySelectorAll('button')].find(b=>b.textContent.trim().startsWith(${JSON.stringify(t)})&&b.offsetParent).click();`;
 let a = await start();
 console.log('isolated threads:', await a.js('return crossOriginIsolated'));
-if (!(await a.js("return document.querySelectorAll('.doc').length"))) { await a.js(click('Try four')); }
+await a.js(click('Try four')); // right away, while the map is still opening
 await a.until("+document.querySelector('[role=tab]:nth-child(2) .count').textContent > 5 && document.querySelector('.busy').hidden", 'samples connected');
 await a.shot('test/papers/app-map.png');
 if (process.argv[3]) { // native file path, as a drop would deliver it
@@ -60,6 +61,24 @@ const l0 = await labels(); await a.mouse('mousePressed', 700, 640); for (let i =
 const l1 = await labels(); assert.ok(l0 && l0 !== l1, 'dragging turns the map');
 await a.js("const r=document.querySelector('.ctrl input[type=range]'); r.value='1'; r.dispatchEvent(new Event('input'))"); await wait(400); await a.shot('test/papers/app-full.png');
 await a.js(click('Flatten to 2D')); await wait(1500); await a.shot('test/papers/app-flat.png'); console.log('mouse, full detail and 2D ok');
+// The library, against the real sites.
+await a.js(click('Library')); await a.until("document.querySelectorAll('.book').length > 20", 'book list');
+const find = (t) => a.js("const i=document.querySelector('[aria-label=\"Search books\"]'); i.value=" + JSON.stringify(t) + "; i.dispatchEvent(new Event('input'))");
+await find('pride and prejudice'); await a.until("document.querySelector('.book b')?.textContent === 'Pride and Prejudice'", 'search result');
+await a.shot('test/papers/app-library.png');
+await a.js("document.querySelector('.book button').click()"); await a.until("document.querySelector('.sheet canvas') && parseInt(document.querySelector('.pageno')?.innerText.replace(/^of /,'')) > 100", 'book opens in the reader', 120000);
+await a.js("const i=document.querySelector('.pageno input'); i.value='12'; i.dispatchEvent(new Event('change')); i.blur()"); await wait(1200);
+await a.js("document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'PageDown',bubbles:true}))"); await wait(1500);
+assert.equal(await a.js("return document.querySelector('.pageno input').value"), '13'); await a.shot('test/papers/app-reader.png');
+await a.until("document.querySelector('.busy').hidden", 'book on the map', 120000); assert.ok(await a.js("return document.querySelector('.book button').textContent === 'Open' && !document.querySelector('aside.info').hidden && document.querySelector('.pageno input').value === '13'"), 'the reader stays open while the map updates');
+console.log('downloaded, typeset, read:', await a.js("return document.querySelector('.pageno').innerText + ' ' + [...document.querySelectorAll('.doc')].pop().innerText.replace(/\\n/g,' ')"));
+const get = (kind, id) => a.js(`const T=window.__TAURI_INTERNALS__,t=Date.now();return T.invoke('book_get',{kind:'${kind}',id:'${id}',on:'__CHANNEL__:'+T.transformCallback(()=>{})}).then((b)=>'ok '+(b.byteLength/1048576).toFixed(1)+' MB '+(Date.now()-t)+' ms',(e)=>'failed: '+e)`);
+assert.match(await get('f', 'http://evil.example/x.pdf'), /^failed: This book is not/); assert.match(await get('db', '../../x'), /^failed: This book is not/);
+const { books } = JSON.parse(gunzipSync(await readFile('public/library/books.json.gz'))), tally = {};
+for (const kind of ['f', 'db']) { const l = books.filter((b) => b[0] === kind); for (let i = 0; i < 6; i++) { const b = l[Math.floor((i + 0.5) * l.length / 6)], r = await get(kind, b[1]); (tally[kind] ||= []).push(r.startsWith('ok')); console.log(' ', kind, b[2].slice(0, 50), '|', r); } }
+await find('walden thoreau'); await wait(300); await a.js("document.querySelector('.view:not([hidden]) form').requestSubmit()"); await a.until("document.querySelectorAll('.online .book').length", 'Open Library results', 60000);
+const ia = await a.js("return document.querySelector('.online .book').book.id"); const r = await get('ia', ia); console.log('  ia', ia.slice(0, 60), '|', r); assert.match(r, /^ok/);
+for (const k in tally) assert.ok(tally[k].filter(Boolean).length >= 3, 'most ' + k + ' downloads work'); await a.shot('test/papers/app-online.png');
 // Saving must never destroy a file that is not a map.
 const dir = await mkdtemp(join(tmpdir(), 'strata-app-')), essay = join(dir, 'essay.strata'), copy = join(dir, 'copy.strata'), empty = join(dir, 'empty.strata');
 await writeFile(essay, 'my essay, not a map');

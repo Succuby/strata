@@ -75,3 +75,15 @@ test('layers, cards and exports', async () => {
 test('empty and tiny maps do not break', async () => {
   for (const docs of [[], [doc('a', 'a', 'One short note here.')]]) { const m = await buildMap(docs); layout(m); studyMarkdown(m, docs); researchMarkdown(m, docs); jsonl(m, docs); }
 });
+
+test('a plain-text book becomes a PDF that reads back in order', async () => {
+  const { makeBook } = await import('../src/engine/bookpdf.js'), { readFile } = await import('node:fs/promises');
+  const font = async (f) => new Uint8Array(await readFile(`node_modules/dejavu-fonts-ttf/ttf/${f}`));
+  const raw = 'Header to drop\n*** START OF THE PROJECT GUTENBERG EBOOK X ***\n\nCHAPTER I.\n\nThe naïve reader opened the book,\nand it was a _good_ one that went on for quite a while longer than expected.\n\nRoses are red\n  violets are blue\n\n*** END OF THE PROJECT GUTENBERG EBOOK X ***\nLicence to drop';
+  const pdf = await makeBook(raw, { title: 'Tëst', author: 'A. Writer' }, { regular: await font('DejaVuSerifCondensed.ttf'), bold: await font('DejaVuSerifCondensed-Bold.ttf') });
+  const lib = await import('pdfjs-dist/legacy/build/pdf.mjs'), doc = await lib.getDocument({ data: pdf, verbosity: 0 }).promise;
+  assert.equal((await doc.getMetadata()).info.Title, 'Tëst');
+  const text = (await (await doc.getPage(2)).getTextContent()).items.map((i) => i.str).join(' ').replace(/\s+/g, ' ');
+  assert.match(text, /^CHAPTER I\. The naïve reader opened the book, and it was a good one .* Roses are red violets are blue/);
+  assert.doesNotMatch(text, /drop/);
+});

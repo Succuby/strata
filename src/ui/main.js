@@ -1,14 +1,15 @@
 import { h, fill, icon } from './dom.js';
-import { store, pickDocs, onDrop, pickMap, exportText, native } from './platform.js';
+import { store, pickDocs, onDrop, pickMap, exportText, exportPdf, native } from './platform.js';
 import { readPdf, drawPage, forget } from './reader.js';
 import { MapView, short } from './map3d.js';
+import { library } from './library.js';
 import { extractText } from '../engine/pdf.js';
 import { hash } from '../engine/text.js';
 import { TYPES } from '../engine/notes.js';
 import { studyPoints, flashcards, researchLeads, studyMarkdown, researchMarkdown, cardsTsv, jsonl, graphml } from '../engine/outputs.js';
 
 const EMPTY = { notes: [], concepts: [], themes: [], related: [], similar: [], bridges: [], gaps: [], cites: [], within: [], order: [], positions: {} };
-const S = { docs: [], map: EMPTY, vecs: {}, marks: {}, overrides: {}, cards: {}, settings: {}, path: '', view: 'map', sel: null, hidden: new Set(), filter: 'all', back: null };
+const S = { docs: [], map: EMPTY, vecs: {}, marks: {}, overrides: {}, cards: {}, pages: {}, settings: {}, path: '', view: 'map', sel: null, hidden: new Set(), filter: 'all', back: null };
 const DEFAULTS = { meaning: true, ocr: true, theme: 'system', detail: 0.45, colorBy: 'type' };
 const HUES = ['#2b7a9e', '#c0572f', '#6c8a2c', '#8a5aa8', '#c1902a', '#2f8f7a', '#b84a72', '#5f6fc0', '#8c6a4a', '#4a8c4a'];
 const LABEL = { claim: 'Claim', definition: 'Definition', cause: 'Cause and effect', evidence: 'Evidence', example: 'Example', method: 'Method', assumption: 'Assumption', limitation: 'Limitation', question: 'Open question', idea: 'Idea' };
@@ -34,7 +35,7 @@ function shell() {
   fill(document.getElementById('app'),
     h('header', {},
       el.name = menuButton('', () => [['New map', 'Start with an empty file', newMap], ['Open map', 'Choose a .strata file', openMap], ['Save a copy', 'Everything, PDFs included, in one file', saveCopy]], 'leftside', 'bare name'),
-      h('nav', { role: 'tablist' }, tab('map', 'Map'), tab('links', 'Connections'), tab('study', 'Study'), tab('research', 'Research')),
+      h('nav', { role: 'tablist' }, tab('map', 'Map'), tab('links', 'Connections'), tab('study', 'Study'), tab('research', 'Research'), tab('library', 'Library')),
       h('div.search', {}, icon('search'), el.search, el.hits),
       menuButton([icon('out'), 'Export'], () => [
         ['Study guide', 'Markdown, by topic', () => save('Study guide.md', 'Markdown', studyMarkdown)], ['Flashcards', 'Text file for Anki import', () => save('Flashcards.txt', 'Text', cardsTsv)],
@@ -43,7 +44,7 @@ function shell() {
       h('button.bare', { 'aria-label': 'Settings', title: 'Settings', onclick: settings }, icon('gear'))),
     h('aside.src', {}, h('div.top', {}, h('button.pri', { onclick: async () => importDocs(await pickDocs()) }, icon('plus'), 'Add documents'), h('button', { onclick: () => noteDialog() }, icon('pen'), 'Write a note')), el.list = h('div.list')),
     h('main', {},
-      el.v_map = h('div.view.map'), el.v_links = h('div.view.page', { hidden: true }), el.v_study = h('div.view.page', { hidden: true }), el.v_research = h('div.view.page', { hidden: true }),
+      el.v_map = h('div.view.map'), el.v_links = h('div.view.page', { hidden: true }), el.v_study = h('div.view.page', { hidden: true }), el.v_research = h('div.view.page', { hidden: true }), el.v_library = h('div.view.page', { hidden: true }),
       busyBox = h('div.busy', { hidden: true, role: 'status' })),
     el.info = h('aside.info', { hidden: true, 'aria-label': 'Details' }));
 
@@ -56,9 +57,10 @@ function shell() {
       h('label', {}, 'Colour by', el.colorBy = h('select', { onchange: (e) => { setting('colorBy', e.target.value); map3d.setColorBy(e.target.value); legend(); } }, h('option', { value: 'type' }, 'Kind of idea'), h('option', { value: 'source' }, 'Source'))),
       el.flat, h('button', { onclick: () => { select(null); map3d.home(); } }, icon('home'), 'Whole map')),
     el.empty = h('div.empty', {}, h('h1', {}, 'Drop in some PDFs and see what connects them'), h('p.mute', {}, 'Strata takes each document apart into claims, definitions, evidence and open questions, then looks for links between them. Two or more on related topics work best.'),
-      h('div.row.wrap', {}, h('button.pri', { onclick: async () => importDocs(await pickDocs()) }, icon('plus'), 'Add documents'), h('button', { onclick: samples }, 'Try four sample articles')), h('p.small.mute', {}, 'Everything stays on this computer.')));
+      h('div.row.wrap', {}, h('button.pri', { onclick: async () => importDocs(await pickDocs()) }, icon('plus'), 'Add documents'), h('button', { onclick: () => go('library') }, 'Find free books'), h('button', { onclick: samples }, 'Try four sample articles')), h('p.small.mute', {}, 'Your documents and notes stay on this computer.')));
   addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !document.querySelector('dialog[open]')) { closeMenus(); if (el.hits.hidden) select(null); el.hits.hidden = true; }
+    if (S.reading && S.turn && !e.ctrlKey && !e.altKey && !e.target.closest?.('input, select, textarea, dialog') && ['PageDown', 'PageUp', 'ArrowRight', 'ArrowLeft'].includes(e.key)) { e.preventDefault(); S.turn(/Down|Right/.test(e.key) ? 1 : -1); }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); el.search.focus(); el.search.select(); }
     if (e.ctrlKey && e.key.toLowerCase() === 'n') { e.preventDefault(); noteDialog(); }
   });
@@ -82,21 +84,25 @@ function legend() {
   fill(el.legend, S.map.notes.length ? [set('colorBy') === 'type' ? [dot(K.types.claim, 'Claim or cause'), dot(K.types.definition, 'Definition'), dot(K.types.question, 'Open question'), dot(K.types.assumption, 'Assumption or limit'), dot(K.types.evidence, 'Evidence')] : [], ln(K.edges.bridge, 'Hidden bridge', 1), ln(K.edges.tension, 'Possible tension'), ln(K.edges.similar, 'Similar ideas')] : []);
 }
 function toast(msg, act, fn) { toastEl?.remove(); toastEl = h('div.toast', { role: 'status' }, msg, act && h('button', { onclick: () => { toastEl.remove(); fn(); } }, act)); document.body.append(toastEl); const t = toastEl; setTimeout(() => t.remove(), act ? 9000 : 5000); }
-function busy(text, a, b) { if (!text) { busyBox.hidden = true; return; } busyBox.hidden = false; fill(busyBox, h('div', {}, text), h('progress', b ? { value: a, max: b } : {})); }
+function busy(text, a, b, stop) { if (!text) { busyBox.hidden = true; return; } busyBox.hidden = false; fill(busyBox, h('div', {}, text), h('progress', b ? { value: a || 0, max: b } : {}), stop && h('button.bare', { onclick: stop }, 'Stop')); }
 async function setting(k, v) { S.settings[k] = v; clearTimeout(setting.t); setting.t = setTimeout(() => store.kv('settings', S.settings), 300); }
 function go(v) {
-  S.view = v; for (const k of ['map', 'links', 'study', 'research']) { el['v_' + k].hidden = k !== v; el['tab_' + k].setAttribute('aria-selected', String(k === v)); }
-  if (v === 'map') map3d.size(); else render(v);
+  S.view = v; for (const k of ['map', 'links', 'study', 'research', 'library']) { el['v_' + k].hidden = k !== v; el['tab_' + k].setAttribute('aria-selected', String(k === v)); }
+  if (v === 'map') map3d.size();
+  else if (v === 'library') { el.lib ||= library(el.v_library, { docs: () => S.docs, add: importDocs, open: openBook, busy, toast }); el.lib.refresh(); }
+  else render(v);
 }
 
 // ---- Files ----------------------------------------------------------------------------
 let worker, job = 0, running = false, again = null;
-async function load(path, create) {
+let opening = Promise.resolve(); // adding documents waits for the map to be there
+const load = (...a) => { const p = openPath(...a); opening = p.catch(() => {}); return p; };
+async function openPath(path, create) {
   if (importing) throw new Error('Still reading documents. Try again when that finishes.');
   // Results still being worked out belong to the map being closed: drop them.
   worker?.terminate(); worker = null; running = false; again = null; job++; busy();
   const r = await store.open(path, create), kv = Object.fromEntries(Object.entries(r.kv).map(([k, v]) => { try { return [k, JSON.parse(v)]; } catch { return [k, null]; } }));
-  forget(); Object.assign(S, { path: r.path, docs: r.docs.map((d) => JSON.parse(d)), map: kv.map || EMPTY, vecs: kv.vecs || {}, marks: kv.marks || {}, overrides: kv.overrides || {}, cards: kv.cards || {}, settings: kv.settings || S.settings, hidden: new Set(), sel: null, deck: null });
+  forget(); Object.assign(S, { path: r.path, docs: r.docs.map((d) => JSON.parse(d)), map: kv.map || EMPTY, vecs: kv.vecs || {}, marks: kv.marks || {}, overrides: kv.overrides || {}, cards: kv.cards || {}, pages: kv.pages || {}, settings: kv.settings || S.settings, hidden: new Set(), sel: null, deck: null });
   el.name.button.replaceChildren(r.path.split(/[\\/]/).pop().replace(/\.strata$/, ''), icon('down'));
   el.colorBy.value = set('colorBy'); map3d.colorBy = set('colorBy'); map3d.detail = set('detail'); el.ctrl.querySelector('input').value = set('detail');
   theme(); applyMap(); select(null); map3d.home();
@@ -119,6 +125,7 @@ const samples = guard(async () => {
 
 async function importDocs(files) {
   if (!files.length) return;
+  await opening;
   if (importing) return toast('Still reading the last batch. Add these when it finishes.');
   importing = true; let added = 0; const problems = [];
   for (const [i, f] of files.entries()) {
@@ -128,10 +135,10 @@ async function importDocs(files) {
       busy(pre + short(f.name, 34));
       const bytes = await f.read(); if (!bytes.length) { problems.push(`${f.name} is empty.`); continue; }
       const id = 'd' + digest(bytes);
-      if (docOf(id)) { problems.push(`${f.name} is already on the map.`); continue; }
+      if (docOf(id)) { if (f.book) { docOf(id).book = f.book; await store.doc(docOf(id)); } else problems.push(`${f.name} is already on the map.`); continue; }
       const d = ext === 'pdf' ? await readPdf(bytes, f.name, (a, b, p) => busy(`${p} ${pre}${short(f.name, 26)}`, a, b)) : extractText(new TextDecoder().decode(bytes), f.name);
       if (!d.sentences.length) { problems.push(`${f.name} has no readable text.`); continue; }
-      const doc = { id, kind: ext === 'pdf' ? 'pdf' : 'text', name: f.name, ...d };
+      const doc = { id, kind: ext === 'pdf' ? 'pdf' : 'text', name: f.name, ...d, ...(f.title && { title: f.title }), ...(f.book && { book: f.book }) };
       if (ext === 'pdf') await store.pdf(id, bytes);
       await store.doc(doc); S.docs.push(doc); added++;
       if (d.unread) problems.push(`${f.name}: ${plural(d.unread, 'page')} had no readable text.`);
@@ -170,8 +177,8 @@ function applyMap() {
   const m = S.map; N = new Map(m.notes.map((n) => [n.id, n])); C = new Map(m.concepts.map((c) => [c.id, c])); T = new Map(m.themes.map((t) => [t.id, t]));
   S.deck = null; map3d.setMap(m, Object.fromEntries(S.docs.map((d) => [d.id, colorOf(d.id)]))); edges();
   el.empty.hidden = S.docs.length > 0; el.ctrl.hidden = !S.docs.length; sources(); legend();
-  if (S.sel && !nameOf(S.sel)) select(null); else info();
-  if (S.view !== 'map') render(S.view);
+  if (S.sel && !(S.sel.startsWith('d:') ? docOf(S.sel.slice(2)) : nameOf(S.sel))) select(null); else info();
+  el.lib?.refresh(); if (S.view !== 'map' && S.view !== 'library') render(S.view);
 }
 function edges() {
   const m = S.map, E = [];
@@ -223,7 +230,7 @@ function settings() {
   const d = h('dialog', { onclose: () => d.remove() }, h('h2', {}, 'Settings'), h('div.set', {},
     chk('meaning', 'Match by meaning', 'A small model inside the app finds ideas that agree in different words. Turn it off to match on shared words only.', () => S.docs.length && rebuild()),
     h('label', {}, 'Appearance', (() => { const s = h('select', { onchange: (e) => { setting('theme', e.target.value); theme(); } }, h('option', { value: 'system' }, 'Match Windows'), h('option', { value: 'light' }, 'Light'), h('option', { value: 'dark' }, 'Dark')); s.value = set('theme'); return s; })())),
-    h('p.small.mute', { style: { marginBottom: '16px', overflowWrap: 'anywhere' } }, `Your map is stored in ${S.path}. Strata has no account and sends nothing over the internet. Version 0.1.0.`), h('button.pri', { onclick: () => d.close() }, 'Done')); document.body.append(d); d.showModal();
+    h('p.small.mute', { style: { marginBottom: '16px', overflowWrap: 'anywhere' } }, `Your map is stored in ${S.path}. Strata has no account and never sends your documents or notes anywhere. Only the Library tab uses the internet, when you search or download. Version 0.2.0.`), h('button.pri', { onclick: () => d.close() }, 'Done')); document.body.append(d); d.showModal();
 }
 
 // ---- Details -----------------------------------------------------------------------------------
@@ -275,20 +282,22 @@ function docInfo(d, bar, body) {
     let last = null; fill(out, h('div.links', {}, pick.map((n) => { const head = n.section !== last && n.section; last = n.section; return [head ? h('h3', { style: { padding: '14px 8px 2px' } }, short(head, 70)) : null, noteLink(n, LABEL[n.type] + (d.kind === 'pdf' ? `, page ${n.page}` : ''))]; })));
   };
   fill(body, h('p.big.c', { style: { fontSize: '19px' } }, d.title), h('p.small.mute', { style: { margin: '6px 0 12px' } }, d.kind === 'pdf' ? `${plural(d.pageCount, 'page')}, ${plural(d.sentences.length, 'sentence')} read` : ''),
-    d.kind === 'pdf' ? h('button', { onclick: () => read(d.id, all[0]?.s ?? 0) }, 'Open the PDF') : null,
+    d.kind === 'pdf' ? h('div.row', {}, h('button', { onclick: () => openBook(d.id) }, 'Open the PDF'), h('button', { onclick: guard(async () => { const p = await exportPdf(d.id, d.name); if (p) toast(`Saved ${p.split(/[\\/]/).pop()}`); }) }, 'Save a copy')) : null,
     d.kind !== 'notes' && all.length > 1 ? h('div', { style: { margin: '18px 0 4px' } }, h('label.row', {}, 'Main idea', h('input', { type: 'range', min: 0, max: steps.length - 1, step: 1, value: '1', style: { flex: 1 }, 'aria-label': 'How far to take it apart', oninput: (e) => show(+e.target.value) }), 'All ideas'), lab) : null, out);
   show(d.kind === 'notes' ? steps.length - 1 : Math.min(1, steps.length - 1));
 }
 
-/** Reader: the original page with the passage marked. */
-function read(docId, si) {
-  const d = docOf(docId), s = d?.sentences[si]; if (!s) return;
+/** Opens a PDF where the reader left off. */
+function openBook(id) { const d = docOf(id); if (!d) return; S.sel = 'd:' + id; map3d.select(null); read(id, null, S.pages[id] || 1); }
+/** Reader: the original page, with the passage marked if there is one. */
+function read(docId, si, start) {
+  const d = docOf(docId), s = si == null ? { page: Math.min(start, d.pageCount), rects: [] } : d?.sentences[si]; if (!s) return;
   S.reading = [docId, si]; const a = el.info; a.hidden = false; a.classList.add('wide');
-  let p = s.page; const body = h('div.body'), sheet = h('div.sheet'), at = h('span.small');
+  let p = s.page; const body = h('div.body'), sheet = h('div.sheet'), at = h('input', { type: 'text', inputMode: 'numeric', 'aria-label': 'Page number', onchange: () => { const q = parseInt(at.value, 10); if (q >= 1 && q <= d.pageCount) p = q; draw(); } });
   const back = () => { S.reading = null; info(); };
-  const draw = async () => { at.textContent = `Page ${p} of ${d.pageCount}`; try { await drawPage(sheet, d.id, p, body.clientWidth - 36, s.rects); } catch (e) { fill(sheet, h('p', { style: { padding: '20px', color: '#222' } }, 'This page could not be shown. ' + (e?.message || e))); } };
-  const turn = (k) => { const q = p + k; if (q < 1 || q > d.pageCount) return; p = q; draw(); };
-  fill(a, h('div.bar', {}, h('button.bare', { onclick: back }, icon('left'), 'Back'), d.kind === 'pdf' ? h('div.row', {}, h('button.bare', { 'aria-label': 'Previous page', onclick: () => turn(-1) }, icon('left')), at, h('button.bare', { 'aria-label': 'Next page', onclick: () => turn(1) }, icon('right'))) : null, h('button.bare', { 'aria-label': 'Close details', onclick: () => select(null) }, icon('x'))), body);
+  const draw = async () => { at.value = String(p); body.scrollTop = 0; S.pages[d.id] = p; clearTimeout(S.pageT); S.pageT = setTimeout(() => store.kv('pages', S.pages), 400); try { await drawPage(sheet, d.id, p, body.clientWidth - 36, s.rects); } catch (e) { fill(sheet, h('p', { style: { padding: '20px', color: '#222' } }, 'This page could not be shown. ' + (e?.message || e))); } };
+  const turn = (k) => { const q = p + k; if (q < 1 || q > d.pageCount) return; p = q; draw(); }; S.turn = d.kind === 'pdf' ? turn : null;
+  fill(a, h('div.bar', {}, h('button.bare', { onclick: back }, icon('left'), 'Back'), d.kind === 'pdf' ? h('div.row', {}, h('button.bare', { 'aria-label': 'Previous page', onclick: () => turn(-1) }, icon('left')), h('label.small.row.pageno', {}, at, `of ${d.pageCount.toLocaleString()}`), h('button.bare', { 'aria-label': 'Next page', onclick: () => turn(1) }, icon('right'))) : null, h('button.bare', { 'aria-label': 'Close details', onclick: () => select(null) }, icon('x'))), body);
   if (d.kind === 'pdf') { fill(body, h('p.small.mute', { style: { marginBottom: '10px' } }, d.title), sheet); setTimeout(() => { map3d.size(); draw(); }); }
   else { const ps = new Map(); d.sentences.forEach((x, i) => (ps.get(x.para) || ps.set(x.para, []).get(x.para)).push(h(i === si ? 'mark' : 'span', {}, x.text + ' '))); fill(body, h('h2', { style: { marginBottom: '14px' } }, d.title), h('div.full.quote', {}, [...ps.values()].map((k) => h('p', {}, k)))); setTimeout(() => { map3d.size(); body.querySelector('mark')?.scrollIntoView({ block: 'center' }); }); }
 }

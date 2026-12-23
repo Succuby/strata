@@ -1,5 +1,5 @@
 // Talks to the native side. In a plain browser (development only) it keeps things in memory.
-import { invoke } from '@tauri-apps/api/core';
+import { invoke, Channel } from '@tauri-apps/api/core';
 export const native = '__TAURI_INTERNALS__' in window;
 
 const mem = { docs: new Map(), kv: {}, pdf: new Map() };
@@ -53,6 +53,27 @@ export async function pickMap(kind) {
   const d = await import('@tauri-apps/plugin-dialog');
   const filters = [{ name: 'Strata map', extensions: ['strata'] }];
   return kind === 'open' ? d.open({ title: 'Open map', filters }) : d.save({ title: kind === 'new' ? 'New map' : 'Save a copy', defaultPath: kind === 'new' ? 'New map.strata' : undefined, filters });
+}
+
+/** The online library. Only its own native commands touch the network. */
+export const books = {
+  search: (q, lang, page) => (native ? invoke('book_search', { q, lang, page }) : Promise.reject('only works in the installed app.')),
+  /** Fetch one book. on(stop, done, total) reports progress; calling stop() gives up at once. */
+  get: (kind, id, on) => new Promise((ok, no) => {
+    if (!native) return no('Downloads only work in the installed app.');
+    const c = new Channel(), stop = () => { c.over = true; invoke('book_stop'); no('Stopped.'); };
+    c.onmessage = ([a, b]) => { if (!c.over) on(stop, a, b); };
+    on(stop); invoke('book_get', { kind, id, on: c }).then((b) => { c.over = true; ok(new Uint8Array(b)); }, (e) => { c.over = true; no(e); });
+  }),
+};
+
+/** Save a stored PDF where the user chooses. */
+export async function exportPdf(id, name) {
+  if (!native) return null;
+  const { save } = await import('@tauri-apps/plugin-dialog');
+  const path = await save({ title: 'Save PDF', defaultPath: name, filters: [{ name: 'PDF', extensions: ['pdf'] }] });
+  if (path) await invoke('pdf_export', { id, path });
+  return path;
 }
 
 /** Save text where the user chooses. Returns the path, or null if they cancelled. */

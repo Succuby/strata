@@ -21,6 +21,7 @@ const copies = [
   ['tesseract.js-core/tesseract-core-relaxedsimd-lstm.wasm.js', 'ocr/core/tesseract-core-relaxedsimd-lstm.wasm.js'],
   ['@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz', 'ocr/lang/eng.traineddata.gz'],
 ];
+for (const f of ['DejaVuSerifCondensed.ttf', 'DejaVuSerifCondensed-Bold.ttf']) copies.push([`dejavu-fonts-ttf/ttf/${f}`, `fonts/${f}`]);
 for (const [from, to] of copies) await cp(`${N}/${from}`, `${V}/${to}`, { recursive: true });
 
 const base = 'https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/main/';

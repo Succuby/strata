@@ -26,7 +26,8 @@ try {
     $target = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).target_directory
     Pop-Location
     New-Item -ItemType Directory -Force release | Out-Null
-    Copy-Item (Join-Path $target 'release\bundle\nsis\*-setup.exe') release -Force
+    $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+    Copy-Item (Join-Path $target "release\bundle\nsis\Strata_${version}_x64-setup.exe") release\Strata-Setup.exe -Force
     Get-ChildItem release | Select-Object Name, @{ n = 'MB'; e = { [math]::Round($_.Length / 1MB, 1) } }
 }
 finally { Remove-Item Env:CARGO_ENCODED_RUSTFLAGS -ErrorAction SilentlyContinue; Pop-Location }

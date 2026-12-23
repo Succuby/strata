@@ -1,7 +1,8 @@
 // Strata's native side: one window, and one map file (SQLite) holding the notes,
-// the links and the original PDFs. It has no networking code of its own.
+// the links and the original PDFs. Only library.rs uses the network.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod library;
 mod map_file;
 
 use rusqlite::{params, Connection, OptionalExtension};
@@ -111,6 +112,14 @@ fn file_write(path: String, text: String) -> Res<()> {
     fs::write(&path, text).map_err(e)
 }
 
+/// Saves a stored PDF to a place the user picked in the save dialog.
+#[tauri::command(async)]
+fn pdf_export(db: State<Db>, id: String, path: String) -> Res<()> {
+    if !Path::new(&path).extension().is_some_and(|x| x.eq_ignore_ascii_case("pdf")) { return Err("The file name must end in .pdf.".into()); }
+    let b = with(&db, |c| c.query_row("SELECT bytes FROM pdf WHERE id=?1", [id], |r| r.get::<_, Vec<u8>>(0)))?;
+    fs::write(&path, b).map_err(e)
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -118,7 +127,7 @@ fn main() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .manage(Db(Mutex::new(None)))
-        .invoke_handler(tauri::generate_handler![map_open, map_save_as, kv_set, doc_set, doc_del, pdf_set, pdf_get, file_read, file_write])
+        .invoke_handler(tauri::generate_handler![map_open, map_save_as, kv_set, doc_set, doc_del, pdf_set, pdf_get, file_read, file_write, pdf_export, library::book_get, library::book_stop, library::book_search])
         .run(tauri::generate_context!())
         .expect("Strata could not start");
 }
