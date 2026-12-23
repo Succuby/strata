@@ -48,4 +48,4 @@ For interface work: `npm run dev`, then open http://localhost:5178 (data is kept
 
 ## Licence
 
-Apache 2.0, see [LICENSE](LICENSE). Third-party parts keep their own licences, and so does each book.
+Copyright 2026 Succuby. Licensed under the [Apache License 2.0](LICENSE). Third-party parts keep their own licences, and so does each book.
