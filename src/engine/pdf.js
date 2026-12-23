@@ -20,6 +20,7 @@ export async function extractPdf(pdf, { name = 'document.pdf', onProgress = () =
     const tc = await page.getTextContent();
     let lines = toLines(tc.items.filter((i) => 'str' in i), vp);
     if (lines.reduce((a, l) => a + l.text.length, 0) < 40) {
+      if (ocr) onProgress(n - 1, pdf.numPages, 'Reading scanned pages');
       const got = ocr ? await ocr(page, n).catch(() => null) : null;
       if (got && got.length) { lines = got; scanned++; } else unread++;
     }

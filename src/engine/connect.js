@@ -195,6 +195,7 @@ function similarNotes(notes, vec, byNote, concepts, docs) {
   const norm = toks.map((t) => Math.sqrt([...t].reduce((a, w) => a + idf(w) ** 2, 0)) || 1);
   const inv = new Map(); toks.forEach((t, i) => { for (const w of t) (inv.get(w) || inv.set(w, []).get(w)).push(i); });
   const vs = vec ? notes.map((n) => vec.get(n.id)) : null;
+  const subjects = new Set(concepts.flatMap((c) => c.label.toLowerCase().split(/[ -]/).map(stem))); // words that name things, not verbs
   const cand = [];
   for (let i = 0; i < N; i++) {
     const lex = new Map();
@@ -206,7 +207,8 @@ function similarNotes(notes, vec, byNote, concepts, docs) {
       const m = vs && vs[i] && vs[j] ? cos(vs[i], vs[j]) : null;
       const v = m == null ? l * 1.6 : m * 0.8 + l * 0.35;
       const own = cross && (D.get(notes[i].doc).kind === 'notes' || D.get(notes[j].doc).kind === 'notes'); // people expect their own notes to link up
-      if (v < (own ? (m == null ? 0.18 : 0.36) : cross ? 0.46 : 0.62) || (m == null && l < (own ? 0.12 : 0.2))) continue;
+      const vague = (notes[i].type === 'question') !== (notes[j].type === 'question') ? 0.07 : 0; // a question needs a closer match
+      if (v - vague < (own ? (m == null ? 0.18 : 0.36) : cross ? 0.46 : 0.62) || (m == null && l < (own ? 0.12 : 0.2))) continue;
       row.push({ i, j, v, l, m, cross });
     }
     row.sort((a, b) => b.v + (b.cross ? 0.15 : 0) - a.v - (a.cross ? 0.15 : 0));
@@ -225,7 +227,7 @@ function similarNotes(notes, vec, byNote, concepts, docs) {
     let why;
     if (t) why = t;
     else {
-      const s = [...shared, ...surface(a.text, sharedWords).filter((w) => !shared.some((x) => nested(x, w)))].slice(0, 3);
+      const s = [...shared, ...surface(a.text, sharedWords, subjects).filter((w) => !shared.some((x) => nested(x, w)))].slice(0, 3);
       if (c.m != null && (c.l < 0.12 || (!shared.length && s.length < 2))) why = 'They say something similar in different words';
       else why = s.length ? `Both are about ${list(s)}` : 'They have a similar meaning';
     }
@@ -261,9 +263,9 @@ function tension(a, b, shared, sim) {
 }
 
 /** Shared words as the reader sees them in the text. */
-function surface(text, stemsWanted) {
+function surface(text, stemsWanted, subjects) {
   const out = [];
-  for (const w of words(text)) if (stemsWanted.includes(stem(w)) && !GENERIC.has(w) && !out.some((x) => stem(x) === stem(w))) out.push(w);
+  for (const w of words(text)) if (stemsWanted.includes(stem(w)) && subjects.has(stem(w)) && !GENERIC.has(w) && !out.some((x) => stem(x) === stem(w))) out.push(w);
   return out;
 }
 

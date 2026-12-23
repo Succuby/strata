@@ -2,7 +2,9 @@
 // Usage: node test/app.mjs path\to\strata.exe
 import { spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { writeFile, readFile, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 const exe = process.argv[2], PORT = 9333, wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function start() {
   const p = spawn(exe, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` } });
@@ -16,7 +18,8 @@ async function start() {
   const until = async (e, what, ms = 45000) => { const t0 = Date.now(); while (!(await js('return !!(' + e + ')'))) { if (Date.now() - t0 > ms) throw new Error('Timed out: ' + what + ' ' + errors.join('\n') + '\nSCREEN: ' + (await js('return document.body.innerText.slice(0,500)'))); await wait(200); } };
   await send('Runtime.enable'); await send('Log.enable'); await send('Network.enable');
   await until("document.querySelector('nav')", 'interface');
-  return { js, until, errors, urls, shot: async (f) => writeFile(f, Buffer.from((await send('Page.captureScreenshot')).result.data, 'base64')), stop: async () => { p.kill(); await wait(1200); } };
+  const mouse = (type, x, y, o = {}) => send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, ...o });
+  return { mouse, js, until, errors, urls, shot: async (f) => writeFile(f, Buffer.from((await send('Page.captureScreenshot')).result.data, 'base64')), stop: async () => { p.kill(); await wait(1200); } };
 }
 const click = (t) => `[...document.querySelectorAll('button')].find(b=>b.textContent.trim().startsWith(${JSON.stringify(t)})&&b.offsetParent).click();`;
 let a = await start();
@@ -50,4 +53,20 @@ await a.until(`document.querySelector('[role=tab]:nth-child(2) .count').textCont
 await a.js(click('Connections')); assert.ok(await a.js("return !!document.querySelector('.conn .on')"), 'verdict restored');
 await a.js("document.querySelector('.conn .ev').click()"); await a.until("document.querySelector('.sheet canvas')", 'stored PDF opens after restart');
 console.log('after restart:', await a.js("return document.querySelectorAll('.doc').length + ' sources, ' + document.querySelector('[role=tab]:nth-child(2) .count').textContent + ' connections'"), a.errors);
-await a.stop(); console.log('APP TEST PASSED');
+// Real mouse input on the map: drag turns it, full detail and 2D still draw.
+await a.js(click('Map')); await wait(1500);
+const labels = () => a.js("return [...document.querySelectorAll('.lb.theme')].filter(x=>x.style.display!=='none').map(x=>x.textContent+x.style.transform).join('|')");
+const l0 = await labels(); await a.mouse('mousePressed', 700, 640); for (let i = 1; i <= 10; i++) { await a.mouse('mouseMoved', 700 + i * 18, 640); await wait(16); } await a.mouse('mouseReleased', 880, 640); await wait(600);
+const l1 = await labels(); assert.ok(l0 && l0 !== l1, 'dragging turns the map');
+await a.js("const r=document.querySelector('.ctrl input[type=range]'); r.value='1'; r.dispatchEvent(new Event('input'))"); await wait(400); await a.shot('test/papers/app-full.png');
+await a.js(click('Flatten to 2D')); await wait(1500); await a.shot('test/papers/app-flat.png'); console.log('mouse, full detail and 2D ok');
+// Saving must never destroy a file that is not a map.
+const dir = await mkdtemp(join(tmpdir(), 'strata-app-')), essay = join(dir, 'essay.strata'), copy = join(dir, 'copy.strata'), empty = join(dir, 'empty.strata');
+await writeFile(essay, 'my essay, not a map');
+const call = (cmd, args) => a.js(`return window.__TAURI_INTERNALS__.invoke('${cmd}',${JSON.stringify(args)}).then((r)=>'ok '+(r?r.docs.length:''),(e)=>'refused: '+e)`);
+for (const [c, x] of [['map_save_as', { path: essay }], ['map_open', { path: essay, create: true }], ['map_open', { path: essay, create: false }]]) assert.match(await call(c, x), /^refused: That file is not a Strata map/);
+assert.equal(await readFile(essay, 'utf8'), 'my essay, not a map');
+assert.match(await call('map_save_as', { path: copy }), /^ok/); assert.match(await call('map_open', { path: copy, create: true }), /^refused: That map is open/);
+assert.match(await call('map_open', { path: empty, create: true }), /^ok 0/); const n = await call('map_open', { path: copy, create: false }); assert.match(n, /^ok [1-9]/); console.log('safe saving ok, copy holds', n.slice(3), 'sources');
+assert.equal(a.errors.length, 0, a.errors.join());
+await a.stop(); await rm(dir, { recursive: true, force: true }); console.log('APP TEST PASSED');

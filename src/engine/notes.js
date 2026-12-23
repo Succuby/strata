@@ -23,8 +23,11 @@ const WEIGHT = { claim: 1.35, definition: 1.3, cause: 1.2, question: 1.1, limita
 
 export function classify(text, section = '') {
   const inMethods = /\b(methods?|materials|procedures?|participants|subjects|animals|statistical analys[ei]s|surgery|experimental setup|training)\b/i.test(section);
+  if (/^(this|the) (overview|section|chapter|article|review|text) (describes|covers|explains|summari[sz]es|introduces|presents)\b/i.test(text)) return 'idea';
   for (const [type, re] of RULES) {
     if (!re.test(text)) continue;
+    if (type === 'limitation' && /\b(address(ed|es)?|overcome|overcame|avoid(ed|s)?|solved?) (this|these|the|that) limitation/i.test(text)) continue;
+    if (type === 'question' && /\bunknown (is|are|was|were) /i.test(text)) continue;
     if (inMethods && ['evidence', 'cause', 'claim', 'example'].includes(type)) return 'method';
     if (type === 'definition' && /\b(group|table|figure|fig)\b/i.test(text.slice(0, 40))) continue;
     return type;

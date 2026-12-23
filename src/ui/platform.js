@@ -3,13 +3,16 @@ import { invoke } from '@tauri-apps/api/core';
 export const native = '__TAURI_INTERNALS__' in window;
 
 const mem = { docs: new Map(), kv: {}, pdf: new Map() };
+// Writes run one after another, so an older save can never land on top of a newer one.
+let tail = Promise.resolve();
+const inTurn = (cmd, a, o) => { const p = tail.then(() => invoke(cmd, a, o)); tail = p.catch(() => {}); return p; };
 export const store = native ? {
-  open: (path = null, create = false) => invoke('map_open', { path, create }),
-  saveAs: (path) => invoke('map_save_as', { path }),
-  kv: (k, v) => invoke('kv_set', { k, v: JSON.stringify(v) }),
-  doc: (d) => invoke('doc_set', { id: d.id, v: JSON.stringify(d) }),
-  delDoc: (id) => invoke('doc_del', { id }),
-  pdf: (id, bytes) => invoke('pdf_set', bytes, { headers: { 'doc-id': id } }),
+  open: (path = null, create = false) => inTurn('map_open', { path, create }),
+  saveAs: (path) => inTurn('map_save_as', { path }),
+  kv: (k, v) => inTurn('kv_set', { k, v: JSON.stringify(v) }),
+  doc: (d) => inTurn('doc_set', { id: d.id, v: JSON.stringify(d) }),
+  delDoc: (id) => inTurn('doc_del', { id }),
+  pdf: (id, bytes) => inTurn('pdf_set', bytes, { headers: { 'doc-id': id } }),
   getPdf: async (id) => new Uint8Array(await invoke('pdf_get', { id })),
 } : {
   open: async () => ({ path: 'Preview.strata', docs: [...mem.docs.values()], kv: mem.kv }),

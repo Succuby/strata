@@ -67,7 +67,8 @@ test('layers, cards and exports', async () => {
   for (const v of Object.values(p)) assert.ok(v.every(Number.isFinite));
   const cards = flashcards(m); assert.ok(cards.length > 2);
   for (const c of cards) assert.ok(!c.q.toLowerCase().includes(c.a.toLowerCase()), c.q);
-  for (const line of jsonl(m, docs).trim().split('\n')) JSON.parse(line);
+  const rows = jsonl(m, docs).trim().split('\n').map((l) => JSON.parse(l));
+  for (const r of rows.filter((x) => x.kind === 'link')) { assert.ok(r.reason, r.relation); if (r.evidence) assert.ok(r.evidence.every((x) => x.text)); }
   assert.match(graphml(m, docs), /<\/graphml>/);
   assert.match(studyMarkdown(m, docs), /Study guide/); assert.match(researchMarkdown(m, docs), /Hidden bridges/);
 });

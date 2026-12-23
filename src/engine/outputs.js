@@ -1,6 +1,9 @@
+import { stem, words } from './text.js';
+
 // Turns the map into things people use: study points, flashcards, research leads, exports.
 
 const DANGLING = /^(this|these|it|they|he|she|such|those|both|however|in contrast|moreover|also|here|in this|importantly, (this|these)|therefore|thus|hence|then|as such|nevertheless|nonetheless|accordingly|similarly)\b/i;
+const NEEDS_PAPER = /\b(figs?|figures?|tables?|expts?|eqn?s?|experiments? (\d|[ivx]+\b)|et al)\b/i;
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
 
@@ -22,7 +25,7 @@ export function studyPoints(map, { perTheme = 7 } = {}) {
 /** Fill-in-the-blank cards, plus "what links these two?" cards from hidden bridges. */
 export function flashcards(map, max = 80) {
   const C = new Map(map.concepts.map((c) => [c.id, c])), used = new Map(), out = [];
-  const good = map.notes.filter((n) => ['definition', 'claim', 'cause', 'evidence', 'idea'].includes(n.type) && n.text.length > 45 && n.text.length < 260 && !DANGLING.test(n.text))
+  const good = map.notes.filter((n) => ['definition', 'claim', 'cause', 'evidence', 'idea'].includes(n.type) && n.text.length > 45 && n.text.length < 260 && !DANGLING.test(n.text) && !NEEDS_PAPER.test(n.text))
     .sort((a, b) => b.score * (b.type === 'definition' ? 1.6 : 1) - a.score * (a.type === 'definition' ? 1.6 : 1));
   for (const n of good) {
     if (out.length >= max) break;
@@ -33,6 +36,9 @@ export function flashcards(map, max = 80) {
       if (!hit || (used.get(c.id) || 0) >= 4) continue;
       const q = n.text.replace(re, '_____');
       if (q.replace(/_____/g, '').trim().split(/\s+/).length < 5) continue;
+      // "sleepers" would give away "sleep".
+      const key = words(hit[0]).filter((w) => w.length > 3).map((w) => stem(w).slice(0, 5));
+      if (words(q).some((w) => key.some((k) => k.length > 3 && w.startsWith(k)))) continue;
       used.set(c.id, (used.get(c.id) || 0) + 1);
       out.push({ id: 'k:' + n.id, q, a: hit[0], note: n.id, concept: c.id });
       break;
@@ -84,13 +90,15 @@ export const cardsTsv = (map) => flashcards(map, 200).map((c) => [c.q, c.a].map(
 
 /** Every link on the map in one flat list. */
 export function allLinks(map, marks = {}) {
-  const out = [];
-  for (const n of map.notes) for (const c of n.concepts) out.push({ source: n.id, target: c, relation: 'mentions' });
-  for (const [a, b, rel] of map.within) out.push({ source: a, target: b, relation: rel });
-  for (const e of map.related) out.push({ source: e.a, target: e.b, relation: e.alike ? 'similar meaning' : 'appears with', weight: e.w });
-  for (const s of map.similar) out.push({ source: s.a, target: s.b, relation: s.kind === 'tension' ? 'possible tension' : 'similar idea', weight: s.w, reason: s.why, review: marks[s.key] });
+  const out = [], N = new Map(map.notes.map((n) => [n.id, n])), L = new Map([...map.concepts, ...map.themes].map((c) => [c.id, c.label]));
+  const at = (...ids) => ids.map((i) => N.get(i)).filter(Boolean).map((n) => [n.doc, n.s]);
+  const how = { supports: 'Evidence that follows the statement in the same section', 'example of': 'Example given right after the statement', 'contrasts with': 'Opens with a contrast word such as "however"', 'leads to': 'Opens with a conclusion word such as "therefore"' };
+  for (const n of map.notes) for (const c of n.concepts) out.push({ source: n.id, target: c, relation: 'mentions', reason: `The note mentions ${L.get(c)}`, evidence: at(n.id) });
+  for (const [a, b, rel] of map.within) out.push({ source: a, target: b, relation: rel, reason: how[rel], evidence: at(a, b) });
+  for (const e of map.related) out.push({ source: e.a, target: e.b, relation: e.alike ? 'similar meaning' : 'appears with', weight: e.w, reason: e.alike ? 'The meaning model places these terms close together' : `Mentioned in the same sentence ${e.n} times, more than chance would explain`, evidence: e.ev });
+  for (const s of map.similar) out.push({ source: s.a, target: s.b, relation: s.kind === 'tension' ? 'possible tension' : 'similar idea', weight: s.w, reason: s.why, evidence: at(s.a, s.b), review: marks[s.key] });
   for (const b of map.bridges) out.push({ source: b.a, target: b.b, relation: 'hidden bridge', via: b.via, weight: b.score, reason: b.why, evidence: b.ev, review: marks[b.key] });
-  for (const c of map.concepts) if (c.theme) out.push({ source: c.id, target: c.theme, relation: 'part of' });
+  for (const c of map.concepts) if (c.theme) out.push({ source: c.id, target: c.theme, relation: 'part of', reason: 'Often appears with the other concepts in this theme' });
   return out;
 }
 

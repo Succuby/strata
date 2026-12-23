@@ -13,7 +13,9 @@ async function getOcr() {
   if (ocrWorker) return ocrWorker;
   const { createWorker } = await import('tesseract.js');
   const O = BASE + 'vendor/ocr/';
-  return (ocrWorker = await createWorker('eng', 1, { workerPath: O + 'worker.min.js', workerBlobURL: false, corePath: O + 'core', langPath: O + 'lang', gzip: true, cacheMethod: 'none' }));
+  ocrWorker = await createWorker('eng', 1, { workerPath: O + 'worker.min.js', workerBlobURL: false, corePath: O + 'core', langPath: O + 'lang', gzip: true, cacheMethod: 'none' });
+  await ocrWorker.setParameters({ tessedit_pageseg_mode: '3' }); // find columns instead of reading straight across them
+  return ocrWorker;
 }
 async function stopOcr() { if (ocrWorker) { await ocrWorker.terminate(); ocrWorker = null; } }
 

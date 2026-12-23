@@ -90,7 +90,11 @@ function go(v) {
 }
 
 // ---- Files ----------------------------------------------------------------------------
+let worker, job = 0, running = false, again = null;
 async function load(path, create) {
+  if (importing) throw new Error('Still reading documents. Try again when that finishes.');
+  // Results still being worked out belong to the map being closed: drop them.
+  worker?.terminate(); worker = null; running = false; again = null; job++; busy();
   const r = await store.open(path, create), kv = Object.fromEntries(Object.entries(r.kv).map(([k, v]) => { try { return [k, JSON.parse(v)]; } catch { return [k, null]; } }));
   forget(); Object.assign(S, { path: r.path, docs: r.docs.map((d) => JSON.parse(d)), map: kv.map || EMPTY, vecs: kv.vecs || {}, marks: kv.marks || {}, overrides: kv.overrides || {}, cards: kv.cards || {}, settings: kv.settings || S.settings, hidden: new Set(), sel: null, deck: null });
   el.name.button.replaceChildren(r.path.split(/[\\/]/).pop().replace(/\.strata$/, ''), icon('down'));
@@ -99,6 +103,7 @@ async function load(path, create) {
   const inMap = new Set(S.map.notes.map((n) => n.doc)); // closed before the last rebuild finished?
   if (S.docs.some((d) => d.sentences.length && !inMap.has(d.id)) || [...inMap].some((d) => !docOf(d))) rebuild();
 }
+let importing = false;
 const guard = (f) => async (...a) => { try { return await f(...a); } catch (e) { toast(String(e?.message || e)); } };
 const newMap = guard(async () => { const p = await pickMap('new'); if (p) await load(p, true); });
 const openMap = guard(async () => { const p = await pickMap('open'); if (p) await load(p, false); });
@@ -112,7 +117,6 @@ const samples = guard(async () => {
   await importDocs(names.map((n) => ({ name: n + '.pdf', read: async () => new Uint8Array(await (await fetch(`/samples/${encodeURIComponent(n)}.pdf`)).arrayBuffer()) })));
 });
 
-let importing = false;
 async function importDocs(files) {
   if (!files.length) return;
   if (importing) return toast('Still reading the last batch. Add these when it finishes.');
@@ -122,7 +126,8 @@ async function importDocs(files) {
     if (!['pdf', 'txt', 'md'].includes(ext)) { problems.push(`${f.name} is not a PDF, TXT or MD file.`); continue; }
     try {
       busy(pre + short(f.name, 34));
-      const bytes = await f.read(), id = 'd' + digest(bytes);
+      const bytes = await f.read(); if (!bytes.length) { problems.push(`${f.name} is empty.`); continue; }
+      const id = 'd' + digest(bytes);
       if (docOf(id)) { problems.push(`${f.name} is already on the map.`); continue; }
       const d = ext === 'pdf' ? await readPdf(bytes, f.name, (a, b, p) => busy(`${p} ${pre}${short(f.name, 26)}`, a, b)) : extractText(new TextDecoder().decode(bytes), f.name);
       if (!d.sentences.length) { problems.push(`${f.name} has no readable text.`); continue; }
@@ -130,7 +135,7 @@ async function importDocs(files) {
       if (ext === 'pdf') await store.pdf(id, bytes);
       await store.doc(doc); S.docs.push(doc); added++;
       if (d.unread) problems.push(`${f.name}: ${plural(d.unread, 'page')} had no readable text.`);
-    } catch (e) { problems.push(e?.name === 'PasswordException' ? `${f.name} is password protected. Remove the password and add it again.` : `${f.name} could not be read. ${e?.message || e}`); }
+    } catch (e) { problems.push(e?.name === 'PasswordException' ? `${f.name} is password protected. Remove the password and add it again.` : e?.name === 'InvalidPDFException' ? `${f.name} is damaged or not really a PDF.` : `${f.name} could not be read. ${e?.message || e}`); }
   }
   importing = false; busy(); sources();
   if (problems.length) toast(problems.slice(0, 3).join(' ') + (problems.length > 3 ? ` And ${problems.length - 3} more.` : ''));
@@ -139,7 +144,6 @@ async function importDocs(files) {
 const digest = (b) => { let a = 0x811c9dc5, c = b.length; const step = Math.max(1, Math.floor(b.length / 200000)); for (let i = 0; i < b.length; i += step) { a = Math.imul(a ^ b[i], 0x01000193); c = Math.imul(c ^ b[i], 0x5bd1e995) + 1; } return (a >>> 0).toString(36) + (c >>> 0).toString(36); };
 
 // ---- Engine --------------------------------------------------------------------------------
-let worker, job = 0, running = false, again = null;
 function rebuild(opt = {}) {
   if (running) { again = opt; return; }
   running = true; const id = ++job, before = new Set([...S.map.similar.filter((s) => s.cross), ...S.map.bridges].map((x) => x.key));
