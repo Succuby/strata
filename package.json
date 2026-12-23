@@ -1,0 +1,31 @@
+{
+  "name": "strata",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Offline 3D mind map that takes PDFs apart into ideas and finds the connections between them",
+  "type": "module",
+  "scripts": {
+    "assets": "node scripts/assets.mjs",
+    "dev": "vite",
+    "build": "vite build",
+    "test": "node --test test/engine.test.mjs",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "@tesseract.js-data/eng": "^1.0.0",
+    "compromise": "^14.22.0",
+    "d3-force-3d": "^3.0.9",
+    "graphology": "^0.26.0",
+    "graphology-communities-louvain": "^2.0.2",
+    "onnxruntime-web": "^1.31.1",
+    "pdfjs-dist": "^6.5.438",
+    "tesseract.js": "^7.0.0",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
+    "vite": "^8.4.5"
+  }
+}

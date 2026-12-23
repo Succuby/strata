@@ -1,0 +1,10 @@
+node_modules
+/dist
+/public/vendor
+/public/models
+/src-tauri/gen
+/src-tauri/target
+/src-tauri/.cargo/config.toml
+/test/papers
+/release
+/THIRD-PARTY-NOTICES.txt
